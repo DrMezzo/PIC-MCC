@@ -1,0 +1,12 @@
+{
+  "expansion_speed_m_s": 8050.302918550778,
+  "expansion_speed_cm_us": 0.8050302918550778,
+  "scl_mean_rel_err_flat": 0.0065320053665038486,
+  "spike_ratio_flat": 1.0677910891712026,
+  "Te_avg_flat": 2.9348284647388327,
+  "Ti_avg_flat": 0.667868287940236,
+  "n_max": 7.776648e+20,
+  "n_emit_total": 845957,
+  "n_abs_anode_e": 977378,
+  "n_steps": 120000
+}
