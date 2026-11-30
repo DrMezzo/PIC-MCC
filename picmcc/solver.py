@@ -17,6 +17,7 @@ from scipy.ndimage import uniform_filter1d
 
 from .constants import C_LIGHT, E_CHARGE, EPS0, EV, K_B, M_E, M_P, PI
 from . import physics as ph
+from . import kernels
 
 
 @dataclass
@@ -48,6 +49,7 @@ class Config:
     snap_every: int = 4000
     seed: int = 1
     workers: int = 0           # 0 = auto: min(8, cpu_count) threads for the particle loops
+    backend: str = "numpy"     # "numpy" (reference) or "numba" (jitted prange kernels)
 
 
 class PICMCC1D:
@@ -185,13 +187,17 @@ class PICMCC1D:
             return 0, 0
         dt = self.cfg.dt
 
-        def work(sl):
-            E_p = self._interp(E, p["x"][sl])
-            p["ux"][sl] = p["ux"][sl] + q_over_m * E_p * dt
-            vx, _, _ = ph.v_from_u(p["ux"][sl], p["uy"][sl], p["uz"][sl])
-            p["x"][sl] = p["x"][sl] + vx * dt
+        if self.cfg.backend == "numba":
+            kernels.push_kernel(p["x"], p["ux"], p["uy"], p["uz"], E, self.dx,
+                                self.cfg.nx, q_over_m * dt, dt)
+        else:
+            def work(sl):
+                E_p = self._interp(E, p["x"][sl])
+                p["ux"][sl] = p["ux"][sl] + q_over_m * E_p * dt
+                vx, _, _ = ph.v_from_u(p["ux"][sl], p["uy"][sl], p["uz"][sl])
+                p["x"][sl] = p["x"][sl] + vx * dt
 
-        self._map_chunks(n, work)
+            self._map_chunks(n, work)
         alive = (p["x"] >= 0.0) & (p["x"] < self.cfg.d)
         n_cath = int(np.sum(p["x"] < 0.0))
         n_anode = int(np.sum(p["x"] >= self.cfg.d)) if q < 0 else 0
@@ -288,10 +294,42 @@ class PICMCC1D:
         cell = self._cell_of(p["x"])
         vx, vy, vz = ph.v_from_u(p["ux"], p["uy"], p["uz"])
         ne = n_e_c[cell]
-        lnL = np.array([ph.coulomb_log(n, T) if n > 1e10 and T > 1e-6 else 10.0
-                        for n, T in zip(ne, Te_c[cell])])
+        Te = Te_c[cell]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            ld = np.sqrt(EPS0 * np.maximum(Te, 1e-6) * EV / (np.maximum(ne, 1e-30) * E_CHARGE ** 2))
+            lnL = np.log(12.0 * PI * np.maximum(ne, 1e-30) * ld ** 3)
+        lnL = np.where((ne > 1e10) & (Te > 1e-6), lnL, 10.0)
         lnL = np.nan_to_num(np.clip(lnL, 2.0, 25.0), nan=10.0)
         n = len(p["x"])
+        if cfg.backend == "numba":
+            nf = np.zeros((n, 2))
+            cfall = np.zeros((n, 2))
+            ufx = np.zeros((n, 2))
+            ufy = np.zeros((n, 2))
+            ufz = np.zeros((n, 2))
+            CF = np.zeros((n, 2))
+            CD = np.zeros((n, 2))
+            for sp, (n_f_c, u_f_c, T_f_c, m_f, mu) in enumerate((
+                (n_i_c, u_i_c, Ti_c, M_P, M_E * M_P / (M_E + M_P)),
+                (n_e_c, u_e_c, Te_c, M_E, M_E / 2.0),
+            )):
+                nfc = n_f_c[cell]
+                nf[:, sp] = np.where(nfc > 1e8, nfc, 0.0)
+                cfall[:, sp] = np.maximum(np.sqrt(2.0 * np.nan_to_num(np.maximum(T_f_c[cell], 1e-6),
+                                                                      nan=1e-6) * EV / m_f), 1.0)
+                ufx[:, sp] = u_f_c[cell, 0]
+                ufy[:, sp] = u_f_c[cell, 1]
+                ufz[:, sp] = u_f_c[cell, 2]
+                CF[:, sp] = nf[:, sp] * E_CHARGE ** 4 * lnL / (EPS0 ** 2 * M_E * mu)
+                CD[:, sp] = CF[:, sp] * mu / M_E
+            # random draws stay in the main thread: deterministic for any core count
+            r1 = np.maximum(self.rng.random((n, 2)), 1e-12)
+            r2 = self.rng.random((n, 2))
+            r3 = np.maximum(self.rng.random((n, 2)), 1e-12)
+            r4 = self.rng.random((n, 2))
+            kernels.coulomb_kernel(p["ux"], p["uy"], p["uz"], nf, cfall, ufx, ufy, ufz,
+                                   CF, CD, r1, r2, r3, r4, cfg.dt)
+            return
         dvx = np.zeros(n)
         dvy = np.zeros(n)
         dvz = np.zeros(n)

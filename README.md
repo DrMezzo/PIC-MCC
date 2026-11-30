@@ -64,3 +64,40 @@ réduite (3 600 cellules, dt = 0,5 ps, W = 3,3e12, 60 ns).
 | Vitesse de front sans Coulomb | 0,96 cm/µs | 0,81 cm/µs | 16 % |
 | Pics de courant (flat-top, n_NL=5e23) | Fig. 7b | ratio pic/base ~1,07 | qualitatif |
 | Burst de courant (n_NL=2e23, Fig. 9) | ~2x la baseline | 1,52x | qualitatif |
+
+## Lancement local multi-cœurs
+
+Rien à configurer : tout est automatique.
+
+- **Plusieurs cas en parallèle** (1 processus par cas, tous les cœurs utilisés) :
+  ```bash
+  python3 run_all.py                 # vacuum + reduced + reduced_nocoulomb + reduced_spikes
+  python3 run_all.py reduced reduced_spikes
+  ```
+- **Un seul gros cas** : `python3 run_case.py paper_full`
+  - `paper_full` = paramètres exacts de la Table I (24 000 cellules, dt = 0,1667 ps,
+    W = 8,34e10, 167 ns, ~1e6 pas) — plusieurs heures sur un PC 8 cœurs.
+  - Dans un cas, les boucles particulaires (push, Coulomb) sont découpées en
+    chunks répartis sur des threads : `workers` = min(8, cœurs CPU) par défaut.
+    Forcer avec `python3 run_case.py paper_full --workers 4`.
+  - Les tirages aléatoires restent dans le thread principal : résultats
+    **bit-identiques** quel que soit le nombre de workers (`tests/test_parallel.py`).
+  - Note : le gain intra-cas est ~1,5–2× (Poisson, dépôt de charge et RNG restent
+    séquentiels) ; le vrai passage à l'échelle multi-cœurs est `run_all.py`.
+
+## Backend numba (boucles chaudes compilées, parallélisées en prange)
+
+`picmcc/kernels.py` contient les noyaux numba (`push_kernel`, `coulomb_kernel`,
+`@njit(parallel=True)`) : activés avec `Config(backend="numba")` (cas
+`reduced_numba` et `paper_full`). Mesuré à 200k particules : **~3× plus rapide**
+qu'un pas numpy mono-thread (73,5 → 23,5 ms/pas ; le gain augmente avec le nombre
+de particules, ~3,3e6 au pic pour `paper_full`). Les tirages aléatoires restent
+dans le thread principal → résultats déterministes (`tests/test_numba_backend.py` :
+équivalence push vs numpy à 1e-12, déterminisme, accord statistique des deux
+backends, test de vitesse).
+
+```bash
+pip install numba
+python3 run_case.py paper_full          # backend numba + prange multi-cœurs
+python3 run_case.py reduced_numba
+```
