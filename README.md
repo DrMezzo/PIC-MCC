@@ -101,3 +101,16 @@ pip install numba
 python3 run_case.py paper_full          # backend numba + prange multi-cœurs
 python3 run_case.py reduced_numba
 ```
+
+## Estimation du temps de simulation
+
+- **En direct** : pendant un run, une ligne tous les 20 000 pas affiche
+  `ms/pas`, le temps écoulé et l'**ETA** restante (mesurée, fiable) ; le résumé
+  final (`results/<cas>.json`) contient `wall_time_s` et `ms_per_step`.
+- **Sans lancer le run** : `python3 run_case.py <cas> --estimate` calibre sur
+  500 pas et extrapole (borne basse, car le coût/pas augmente quand le plasma
+  se forme). Ex. sur ce sandbox (5 cœurs) : `paper_full` ≈ 1 001 800 pas →
+  ~15 min en borne basse, plusieurs heures en pratique avec 3,3e6 particules.
+- Ordres de grandeur mesurés ici : `vacuum` ~1 min, `reduced` ~5–15 min,
+  `paper_full` : quelques heures sur PC 8 cœurs (l'article : ~2 semaines sur
+  16 cœurs en C++ pleine résolution).

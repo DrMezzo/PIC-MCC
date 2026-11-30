@@ -37,4 +37,28 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     name = next((a for a in args if not a.startswith("-")), "vacuum")
     workers = int(args[args.index("--workers") + 1]) if "--workers" in args else None
+    cfg = CONFIGS[name]
+    if workers:
+        cfg.workers = workers
+    if "--estimate" in args:
+        # calibration run: extrapolate the total runtime without saving results
+        import time
+
+        from picmcc.solver import PICMCC1D
+
+        n_total = int(round(cfg.t_end / cfg.dt))
+        n_cal = min(500, n_total)
+        sim = PICMCC1D(cfg)
+        t0 = time.time()
+        for _ in range(n_cal):
+            sim.step()
+        ms = (time.time() - t0) / n_cal * 1e3
+        est = ms * 1e-3 * n_total
+        print(f"cas '{name}': {n_total} pas (dt={cfg.dt*1e12:.4f} ps, nx={cfg.nx}, "
+              f"backend={cfg.backend})")
+        print(f"  calibration sur {n_cal} pas: {ms:.2f} ms/pas (debut de run, peu de particules)")
+        print(f"  => estimation ~{est/60:.1f} min (~{est/3600:.2f} h) sur cette machine")
+        print("  (borne basse: le cout/pas augmente quand le plasma se forme;")
+        print("   l'ETA affiche en direct pendant le run est plus fiable)")
+        sys.exit(0)
     main(name, workers)

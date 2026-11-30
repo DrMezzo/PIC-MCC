@@ -451,12 +451,20 @@ class PICMCC1D:
             self.snapshot(phi, rho)
 
     def run(self, verbose=True):
+        import time
+
         n_total = int(round(self.cfg.t_end / self.cfg.dt))
+        t0 = time.time()
         for i in range(n_total):
             self.step()
             if verbose and (i + 1) % 20000 == 0:
+                el = time.time() - t0
+                ms = el / (i + 1) * 1e3
+                eta = ms * 1e-3 * (n_total - i - 1)
                 print(f"  step {i+1}/{n_total}  t={self.t*1e9:.2f} ns  "
-                      f"Ne={len(self.pe['x'])} Ni={len(self.pi['x'])}", flush=True)
+                      f"Ne={len(self.pe['x'])} Ni={len(self.pi['x'])}  "
+                      f"{ms:.2f} ms/pas  écoulé {el:.0f} s  ETA ~{eta/60:.1f} min", flush=True)
+        self.wall_time_s = time.time() - t0
         return self.results()
 
     # ------------------------------------------------------------ results
@@ -486,6 +494,8 @@ class PICMCC1D:
             scl_err = float("nan")
             spike_ratio = 1.0
         summary = {
+            "wall_time_s": float(getattr(self, "wall_time_s", float("nan"))),
+            "ms_per_step": float(getattr(self, "wall_time_s", 0.0)) / max(self.n_steps, 1) * 1e3,
             "expansion_speed_m_s": float(slope),
             "expansion_speed_cm_us": float(slope) / 1e4,
             "scl_mean_rel_err_flat": scl_err,
