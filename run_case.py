@@ -16,8 +16,10 @@ RESULTS = Path(__file__).parent / "results"
 RESULTS.mkdir(exist_ok=True)
 
 
-def main(name):
+def main(name, workers=None):
     cfg = CONFIGS[name]
+    if workers:
+        cfg.workers = workers
     t0 = time.time()
     res = run_config(cfg, verbose=True)
     npz_path = RESULTS / f"{name}.npz"
@@ -32,4 +34,7 @@ def main(name):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "vacuum")
+    args = sys.argv[1:]
+    name = next((a for a in args if not a.startswith("-")), "vacuum")
+    workers = int(args[args.index("--workers") + 1]) if "--workers" in args else None
+    main(name, workers)

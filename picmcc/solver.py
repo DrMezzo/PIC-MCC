@@ -7,6 +7,8 @@ Model of Sharma, Yamashita & Hara, J. Appl. Phys. 138, 053303 (2025):
   - null-collision MCC for electron-neutral collisions in the neutral layer
   - grid-based Langevin method for e-e and e-i Coulomb collisions, Eqs. (13)-(15)
 """
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
@@ -45,6 +47,7 @@ class Config:
     diag_every: int = 200
     snap_every: int = 4000
     seed: int = 1
+    workers: int = 0           # 0 = auto: min(8, cpu_count) threads for the particle loops
 
 
 class PICMCC1D:
@@ -151,17 +154,44 @@ class PICMCC1D:
         p["uy"] = np.concatenate([p["uy"], uy])
         p["uz"] = np.concatenate([p["uz"], uz])
 
+    # ------------------------------------------------------------ multi-thread helpers
+    def _nworkers(self):
+        w = self.cfg.workers or min(8, os.cpu_count() or 1)
+        return max(1, int(w))
+
+    def _map_chunks(self, n, fn, min_chunk=20000):
+        """Apply fn(slice) over n particles, in parallel threads when workers > 1.
+
+        numpy releases the GIL during array operations, so chunking the particle
+        loops across threads speeds them up on multi-core machines. All random
+        draws stay in the main thread, so results are identical for any worker
+        count (deterministic).
+        """
+        w = self._nworkers()
+        if w == 1 or n < min_chunk:
+            fn(slice(0, n))
+            return
+        nch = min(w, max(1, n // min_chunk))
+        bounds = np.linspace(0, n, nch + 1).astype(int)
+        slices = [slice(int(a), int(b)) for a, b in zip(bounds[:-1], bounds[1:])]
+        with ThreadPoolExecutor(w) as ex:
+            list(ex.map(fn, slices))
+
     # ------------------------------------------------------------ push (Eqs. 1-2)
     def push(self, E, q_over_m, q):
         p = self.pe if q < 0 else self.pi
-        if len(p["x"]) == 0:
+        n = len(p["x"])
+        if n == 0:
             return 0, 0
-        E_p = self._interp(E, p["x"])
-        p["ux"] = p["ux"] + q_over_m * E_p * self.cfg.dt
-        p["uy"] = p["uy"] + 0.0
-        p["uz"] = p["uz"] + 0.0
-        vx, vy, vz = ph.v_from_u(p["ux"], p["uy"], p["uz"])
-        p["x"] = p["x"] + vx * self.cfg.dt
+        dt = self.cfg.dt
+
+        def work(sl):
+            E_p = self._interp(E, p["x"][sl])
+            p["ux"][sl] = p["ux"][sl] + q_over_m * E_p * dt
+            vx, _, _ = ph.v_from_u(p["ux"][sl], p["uy"][sl], p["uz"][sl])
+            p["x"][sl] = p["x"][sl] + vx * dt
+
+        self._map_chunks(n, work)
         alive = (p["x"] >= 0.0) & (p["x"] < self.cfg.d)
         n_cath = int(np.sum(p["x"] < 0.0))
         n_anode = int(np.sum(p["x"] >= self.cfg.d)) if q < 0 else 0
@@ -261,9 +291,10 @@ class PICMCC1D:
         lnL = np.array([ph.coulomb_log(n, T) if n > 1e10 and T > 1e-6 else 10.0
                         for n, T in zip(ne, Te_c[cell])])
         lnL = np.nan_to_num(np.clip(lnL, 2.0, 25.0), nan=10.0)
-        dvx = np.zeros(len(p["x"]))
-        dvy = np.zeros(len(p["x"]))
-        dvz = np.zeros(len(p["x"]))
+        n = len(p["x"])
+        dvx = np.zeros(n)
+        dvy = np.zeros(n)
+        dvz = np.zeros(n)
         for n_f_c, u_f_c, T_f_c, m_f, mu in (
             (n_i_c, u_i_c, Ti_c, M_P, M_E * M_P / (M_E + M_P)),
             (n_e_c, u_e_c, Te_c, M_E, M_E / 2.0),
@@ -281,23 +312,29 @@ class PICMCC1D:
             w = np.sqrt(wx * wx + wy * wy + wz * wz)
             C_F = n_f * E_CHARGE ** 4 * lnL / (EPS0 ** 2 * M_E * mu)
             C_D = C_F * mu / M_E
-            Fpp, DZ, DX = ph.langevin_coeffs(w, c_f, C_F, C_D)
-            w_safe = np.maximum(w, 1e-30)
-            dvx += np.where(w > 0, Fpp * wx / w_safe, 0.0) * cfg.dt
-            dvy += np.where(w > 0, Fpp * wy / w_safe, 0.0) * cfg.dt
-            dvz += np.where(w > 0, Fpp * wz / w_safe, 0.0) * cfg.dt
-            r1 = np.maximum(self.rng.random(len(w)), 1e-12)
-            r2 = self.rng.random(len(w))
-            r3 = np.maximum(self.rng.random(len(w)), 1e-12)
-            r4 = self.rng.random(len(w))
-            QX = np.sqrt(-2.0 * DX * cfg.dt * np.log(r1)) * np.cos(2 * PI * r2)
-            QY = np.sqrt(-2.0 * DX * cfg.dt * np.log(r1)) * np.sin(2 * PI * r2)
-            QZ = np.sqrt(-2.0 * DZ * cfg.dt * np.log(r3)) * np.cos(2 * PI * r4)
-            A = ph.rotation_matrices(wx, wy, wz)
-            Q = np.einsum("nij,nj->ni", A, np.stack([QX, QY, QZ], axis=1))
-            dvx += Q[:, 0]
-            dvy += Q[:, 1]
-            dvz += Q[:, 2]
+            # random draws stay in the main thread: deterministic for any worker count
+            r1 = np.maximum(self.rng.random(n), 1e-12)
+            r2 = self.rng.random(n)
+            r3 = np.maximum(self.rng.random(n), 1e-12)
+            r4 = self.rng.random(n)
+
+            def work(sl, w=w, c_f=c_f, C_F=C_F, C_D=C_D, wx=wx, wy=wy, wz=wz,
+                     r1=r1, r2=r2, r3=r3, r4=r4):
+                Fpp, DZ, DX = ph.langevin_coeffs(w[sl], c_f[sl], C_F[sl], C_D[sl])
+                w_safe = np.maximum(w[sl], 1e-30)
+                dvx[sl] += np.where(w[sl] > 0, Fpp * wx[sl] / w_safe, 0.0) * cfg.dt
+                dvy[sl] += np.where(w[sl] > 0, Fpp * wy[sl] / w_safe, 0.0) * cfg.dt
+                dvz[sl] += np.where(w[sl] > 0, Fpp * wz[sl] / w_safe, 0.0) * cfg.dt
+                QX = np.sqrt(-2.0 * DX * cfg.dt * np.log(r1[sl])) * np.cos(2 * PI * r2[sl])
+                QY = np.sqrt(-2.0 * DX * cfg.dt * np.log(r1[sl])) * np.sin(2 * PI * r2[sl])
+                QZ = np.sqrt(-2.0 * DZ * cfg.dt * np.log(r3[sl])) * np.cos(2 * PI * r4[sl])
+                A = ph.rotation_matrices(wx[sl], wy[sl], wz[sl])
+                Q = np.einsum("nij,nj->ni", A, np.stack([QX, QY, QZ], axis=1))
+                dvx[sl] += Q[:, 0]
+                dvy[sl] += Q[:, 1]
+                dvz[sl] += Q[:, 2]
+
+            self._map_chunks(n, work)
         nvx = np.where(np.isfinite(dvx), vx + dvx, vx)
         nvy = np.where(np.isfinite(dvy), vy + dvy, vy)
         nvz = np.where(np.isfinite(dvz), vz + dvz, vz)

@@ -64,7 +64,3 @@ réduite (3 600 cellules, dt = 0,5 ps, W = 3,3e12, 60 ns).
 | Vitesse de front sans Coulomb | 0,96 cm/µs | 0,81 cm/µs | 16 % |
 | Pics de courant (flat-top, n_NL=5e23) | Fig. 7b | ratio pic/base ~1,07 | qualitatif |
 | Burst de courant (n_NL=2e23, Fig. 9) | ~2x la baseline | 1,52x | qualitatif |
-
-## Figures
-
-`python3 plot_results.py` trace les courbes à partir du cache `results/` et écrit des PNG dans `figures/` (équivalents des Fig. 2, 4, 6, 7, 9 de l'article) : impulsion de tension, front de plasma + fits de vitesse, courant vs SCL relativiste (gap fixe et d_eff), profils n_e/n_i/φ près de la cathode, températures avec/sans Coulomb, pics de courant.
