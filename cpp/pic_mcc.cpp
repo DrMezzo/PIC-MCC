@@ -18,7 +18,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#ifdef _OPENMP
 #include <omp.h>
+#else
+// fallback stubs so the code also builds/runs single-threaded without OpenMP
+static int omp_get_max_threads() { return 1; }
+static int omp_get_thread_num() { return 0; }
+#endif
 #include <sstream>
 #include <string>
 #include <vector>
