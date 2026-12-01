@@ -102,6 +102,23 @@ python3 run_case.py paper_full          # backend numba + prange multi-cœurs
 python3 run_case.py reduced_numba
 ```
 
+## Version C++/OpenMP (`cpp/`)
+
+Portage complet en C++17 + OpenMP (`cpp/pic_mcc.cpp`, ~700 lignes) : mêmes équations,
+mêmes diagnostiques, RNG déterministe par particule (hash d'index), ETA en direct,
+mode `--estimate`. Écrit `results/<cas>.csv` + `.json` + `_snaps.csv` (lus aussi par
+`plot_results.py`).
+
+```bash
+cd cpp && make                 # g++ -O3 -march=native -fopenmp -std=c++17
+./pic_mcc reduced              # cas réduits (~min)
+./pic_mcc paper_full           # Table I complet : ~1-2 h sur 8 cœurs (vs jours en Python)
+./pic_mcc paper_full --estimate
+```
+
+Validation : `tests/test_cpp.py` (build + run court + benchmark vacuum vs SCL
+relativiste à 10 %). Résultat mesuré ici : diode à vide J_pic/J_SCL = 0,93.
+
 ## Estimation du temps de simulation
 
 - **En direct** : pendant un run, une ligne tous les 20 000 pas affiche

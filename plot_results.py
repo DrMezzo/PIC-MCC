@@ -36,11 +36,39 @@ SPIKES_CASE = "reduced_spikes"
 
 
 def load(name):
-    z = np.load(RESULTS / f"{name}.npz", allow_pickle=True)
-    diag = {k[len("diag_"):]: z[k] for k in z.files if k.startswith("diag_")}
-    snaps = {k[len("snaps_"):]: z[k] for k in z.files if k.startswith("snaps_")}
-    cfg = json.loads(str(z["cfg_json"]))
-    summary = json.loads(str(z["summary_json"]))
+    """Load a case from results/<name>.npz (Python runs) or results/<name>.csv/.json (C++ runs)."""
+    npz = RESULTS / f"{name}.npz"
+    if npz.exists():
+        z = np.load(npz, allow_pickle=True)
+        diag = {k[len("diag_"):]: z[k] for k in z.files if k.startswith("diag_")}
+        snaps = {k[len("snaps_"):]: z[k] for k in z.files if k.startswith("snaps_")}
+        cfg = json.loads(str(z["cfg_json"]))
+        summary = json.loads(str(z["summary_json"]))
+        return diag, snaps, cfg, summary
+    import csv as csvmod
+
+    csvf = RESULTS / f"{name}.csv"
+    if not csvf.exists():
+        raise FileNotFoundError(f"no results for {name} in {RESULTS}")
+    rows = list(csvmod.DictReader(open(csvf)))
+    diag = {k: np.array([float(r[k]) for r in rows]) for k in rows[0]}
+    summary = json.loads((RESULTS / f"{name}.json").read_text())
+    cfg = summary.get("cfg", {"d": 0.01, "nx": 3600})
+    snaps = {"t": [], "phi": [], "n_e": [], "n_i": []}
+    snaps_csv = RESULTS / f"{name}_snaps.csv"
+    if snaps_csv.exists():
+        srows = list(csvmod.DictReader(open(snaps_csv)))
+        by_snap = {}
+        for r in srows:
+            by_snap.setdefault(int(r["snap"]), []).append(r)
+        for s in sorted(by_snap):
+            rr = by_snap[s]
+            snaps["t"].append(float(rr[0]["t"]))
+            snaps["phi"].append(np.array([float(r["phi"]) for r in rr]))
+            snaps["n_e"].append(np.array([float(r["n_e"]) for r in rr]))
+            snaps["n_i"].append(np.array([float(r["n_i"]) for r in rr]))
+        for k in snaps:
+            snaps[k] = np.array(snaps[k])
     return diag, snaps, cfg, summary
 
 
