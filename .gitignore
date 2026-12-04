@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+logs/
+cpp/pic_mcc
+cpp/pic_mcc_asan
+cpp/pic_mcc
+cpp/pic_mcc_asan
+build*/
