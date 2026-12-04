@@ -6,3 +6,4 @@ cpp/pic_mcc
 cpp/pic_mcc_asan
 cpp/pic_mcc
 cpp/pic_mcc_asan
+build*/
